@@ -98,7 +98,7 @@ fn managed_space_matches(native: Option<u64>, managed: Option<u64>) -> bool {
     managed.is_some_and(|managed| native.is_none_or(|native| native == managed))
 }
 
-fn managed_desktop_candidate(
+pub(crate) fn managed_desktop_candidate(
     display: &DisplayData,
     mut is_desktop: impl FnMut(u64) -> bool,
 ) -> Option<u64> {

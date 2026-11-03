@@ -383,7 +383,9 @@ impl Rift {
     ) -> Result<Vec<(DisplayData, WorkspaceData)>> {
         let mut found = Vec::new();
         for display in displays {
-            let Some(space) = display_space(display) else {
+            let Some(space) =
+                workspace_discovery_space(display, crate::space_escape::skylight::is_desktop)
+            else {
                 continue;
             };
             if let Some(workspace) = self
@@ -674,6 +676,16 @@ impl Rift {
     }
 }
 
+/// Read-only discovery must also see the Desktop hidden behind native fullscreen.
+/// Command targeting still requires an active managed Space via `display_space`.
+fn workspace_discovery_space(
+    display: &DisplayData,
+    is_desktop: impl FnMut(u64) -> bool,
+) -> Option<u64> {
+    display_space(display)
+        .or_else(|| crate::space_escape::managed_desktop_candidate(display, is_desktop))
+}
+
 pub(crate) fn display_space(display: &DisplayData) -> Option<u64> {
     display.active_space_ids.first().copied().or(display.space)
 }
@@ -772,6 +784,40 @@ mod tests {
             origin: Point { x, y },
             size: Size { width, height },
         }
+    }
+
+    fn discovery_display() -> DisplayData {
+        serde_json::from_value(serde_json::json!({
+            "uuid": "external", "name": "External", "screen_id": 2,
+            "frame": {"origin": {"x": 0.0, "y": -1000.0},
+                      "size": {"width": 1600.0, "height": 1000.0}},
+            "backing_scale": 2.0, "space": null,
+            "active_space_ids": [], "inactive_space_ids": [99, 12],
+            "is_active_context": false, "is_active_space": false,
+            "is_visible_space": false
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn workspace_discovery_finds_desktop_behind_fullscreen() {
+        let display = discovery_display();
+        assert_eq!(display_space(&display), None);
+        assert_eq!(workspace_discovery_space(&display, |id| id == 12), Some(12));
+    }
+
+    #[test]
+    fn workspace_discovery_preserves_active_desktop() {
+        let mut display = discovery_display();
+        display.active_space_ids = vec![1];
+        display.space = Some(1);
+        assert_eq!(workspace_discovery_space(&display, |_| true), Some(1));
+    }
+
+    #[test]
+    fn workspace_discovery_rejects_unknown_or_fullscreen_spaces() {
+        let display = discovery_display();
+        assert_eq!(workspace_discovery_space(&display, |_| false), None);
     }
 
     #[test]
