@@ -134,6 +134,20 @@ impl Rift {
         })
     }
 
+    pub fn set_target_layout(
+        &self,
+        target: &mut TargetContext,
+        displays: &[DisplayData],
+        layout_mode: &str,
+    ) -> Result<()> {
+        let display = displays
+            .iter()
+            .find(|display| display.uuid == target.display_uuid)
+            .ok_or_else(|| state_error("target display disappeared"))?;
+        target.frame_validation = frame_validation(display, displays, layout_mode);
+        Ok(())
+    }
+
     pub fn active_target_context(
         &self,
         display_uuid: String,

@@ -319,6 +319,7 @@ mod tests {
                 },
             },
             is_floating: false,
+            externally_managed: false,
             is_focused: true,
             bundle_id: Some("com.example.app".into()),
             app_name: Some("Example".into()),

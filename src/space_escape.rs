@@ -98,6 +98,12 @@ fn managed_space_matches(native: Option<u64>, managed: Option<u64>) -> bool {
     managed.is_some_and(|managed| native.is_none_or(|native| native == managed))
 }
 
+/// Only try recovery on a confirmed native fullscreen Space with a known Desktop.
+pub(crate) fn can_recover_fullscreen(display: &DisplayData) -> bool {
+    skylight::current_space(&display.uuid).is_some_and(|space| !skylight::is_desktop(space))
+        && managed_desktop_candidate(display, skylight::is_desktop).is_some()
+}
+
 pub(crate) fn managed_desktop_candidate(
     display: &DisplayData,
     mut is_desktop: impl FnMut(u64) -> bool,

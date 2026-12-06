@@ -23,6 +23,32 @@ use super::placement;
 pub fn switch_workspace(workspace_name: &str) -> Result<()> {
     let rift = Rift::connect()?;
     let mut displays = rift.displays()?;
+    if std::env::var("RIFT_ERGO_WORKSPACE_MODE").as_deref() == Ok("global") {
+        let (uuid, displays) = discover_global_owner(
+            workspace_name,
+            displays,
+            |displays| {
+                Ok(rift
+                    .workspace_on_each_display(workspace_name, displays)?
+                    .into_iter()
+                    .map(|(display, _)| display.uuid)
+                    .collect())
+            },
+            |displays| {
+                let origin = space_escape::active_display_uuid(displays);
+                let mut candidates: Vec<_> = displays
+                    .iter()
+                    .filter(|display| space_escape::can_recover_fullscreen(display))
+                    .map(|display| display.uuid.clone())
+                    .collect();
+                candidates.sort_by_key(|uuid| Some(uuid) != origin.as_ref());
+                candidates
+            },
+            |uuid, displays| space_escape::ensure_managed_space(&rift, uuid, displays),
+        )?;
+        activate_on_display(&rift, workspace_name, &uuid, displays)?;
+        return Ok(());
+    }
     let origin = space_escape::active_display_uuid(&displays);
 
     let mut targets: Vec<String> = rift
@@ -52,6 +78,34 @@ pub fn switch_workspace(workspace_name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Global queries exclude workspaces on inactive native Spaces, even when
+/// explicitly queried by Space ID. Recover only if no owner is visible, and
+/// ask Rift again after each recovery: it may change workspace ownership.
+fn discover_global_owner<S>(
+    name: &str,
+    mut state: S,
+    mut owners: impl FnMut(&S) -> Result<Vec<String>>,
+    candidates: impl FnOnce(&S) -> Vec<String>,
+    mut recover: impl FnMut(&str, S) -> Result<S>,
+) -> Result<(String, S)> {
+    let mut found = owners(&state)?;
+    if found.is_empty() {
+        for uuid in candidates(&state) {
+            state = recover(&uuid, state)?;
+            found = owners(&state)?;
+            if !found.is_empty() {
+                break;
+            }
+        }
+    }
+    match found.len() {
+        1 => Ok((found.remove(0), state)),
+        count => Err(crate::state_error(format!(
+            "expected one owner for global workspace {name}, found {count}"
+        ))),
+    }
+}
+
 /// Make `workspace_name` the active workspace on `display_uuid`, acquiring that
 /// display first, and return refreshed display data.
 ///
@@ -75,4 +129,49 @@ pub(super) fn activate_on_display(
     let transaction = RiftTransaction::new(rift)?;
     placement::prepare_target(rift, &transaction, &target, workspace_name)?;
     rift.displays()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::discover_global_owner;
+
+    #[test]
+    fn recovers_hidden_desktop_then_uses_refreshed_workspace_owner() {
+        let (owner, recovered) = discover_global_owner(
+            "2",
+            false,
+            |recovered| {
+                Ok(if *recovered {
+                    vec!["external".into()]
+                } else {
+                    vec![]
+                })
+            },
+            |_| vec!["external".into(), "builtin".into()],
+            |uuid, _| {
+                assert_eq!(uuid, "external");
+                Ok(true)
+            },
+        )
+        .unwrap();
+        assert_eq!(owner, "external");
+        assert!(recovered);
+    }
+
+    #[test]
+    fn visible_owner_or_ambiguous_ownership_never_probes_other_desktops() {
+        for owners in [
+            vec!["external".into()],
+            vec!["external".into(), "builtin".into()],
+        ] {
+            let result = discover_global_owner(
+                "2",
+                (),
+                |_| Ok(owners.clone()),
+                |_| panic!("only a missing owner should probe desktops"),
+                |_, _| unreachable!(),
+            );
+            assert_eq!(result.is_ok(), owners.len() == 1);
+        }
+    }
 }
