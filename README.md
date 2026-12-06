@@ -1,8 +1,8 @@
 # rift-ergo
 
-Fast ergonomic workflows for the local Rift setup. `rift-ergo` is pinned to
-Rift v0.7.2 and talks directly to Rift's Mach service through the typed
-`rift-client` API. It does not shell out to `rift-cli`.
+Fast ergonomic workflows for the local Rift setup. `rift-ergo` uses the
+Rift v0.8.9 `rift-client` and talks directly to Rift's Mach service. It does
+not shell out to `rift-cli`.
 
 Rift 0.5.8.1 was previously tried and rolled back: it migrated windows between
 displays on its own, with no commands issued. That has not reproduced on
@@ -20,17 +20,61 @@ adds a narrow WindowServer/Dock bridge for fullscreen Spaces Rift omits.
 | Command | Current binding | Behavior |
 | --- | --- | --- |
 | `rift-ergo move-follow <workspace>` | `Option+Shift+X` for each configured workspace key | Move the focused window to the workspace and its policy-selected display, then follow it. |
-| `rift-ergo switch-workspace <workspace>` | `Option+X` for each configured workspace key | Activate the workspace on every display that holds windows of it; on the profile's display when it is empty everywhere. |
+| `rift-ergo switch-workspace <workspace>` | `Option+X` for each configured workspace key | In global mode, activate the workspace on its one owner, recovering a managed Desktop when needed. In legacy mode, use the displays with windows or the configured preference. |
 | `rift-ergo switch-workspace-both <workspace>` | `Option+Ctrl+X` for each configured workspace key | Activate the workspace on every display, returning focus to the display it started on. |
 | `rift-ergo switch-workspace-focused <workspace>` | — (Raycast extension) | Activate the workspace on the focused display only. |
 | `rift-ergo move-window-to-display <next\|prev>` | `Option+Shift+\`` (`next`) | Move the focused window to the workspace currently active on the adjacent display, then follow it. |
 | `rift-ergo move-workspace-to-display <next\|prev>` | `Option+Shift+Tab` (`next`) | Move every window in the focused workspace to the adjacent display while preserving workspace membership and restoring focus. |
 | `rift-ergo on-focus-change <event-json>` | — (Rift `subscribe cli` hook) | Show a focused window's workspace when Rift's own auto-switch dropped it. |
 | `rift-ergo on-windows-changed [--init\|<event-json>]` | — (Rift `subscribe cli` hook) | Place a newly created window on its configured display, once, the first time it is seen. |
+| `rift-ergo side-stack <--on\|--off\|--status\|--arrange> [rule-file]` | — | Control the optional popup rule and repair matching windows on the active workspace. |
+| `rift-ergo on-side-stack <rule-file> <--init\|event-json>` | — (opt-in Rift `windows_changed` hook) | Put a newly focused popup into a right-side overlapping stack. |
 | `rift-ergo rehome [workspace]` | `Option+Shift+0` (focused workspace) | Move policy-matched windows from one selected workspace to their configured workspace and display homes. |
 
 Workspace arguments are Rift workspace names, including numeric names such as
 `1` and alphanumeric names such as `A` or `W`.
+
+### Opt-in side-stack rule
+
+Keep native `app_rules` and `workspace_rules` in charge of routing. This rule
+only handles a new popup that is already selected and focused in a traditional
+layout shaped `[main window, new popup, right overlapping stack]`. All members of
+the stack must belong to the same app. It uses one native `MoveNode(Right)` and
+checks that the original main and stack remain. If Rift collapsed the stack to its
+last thread, the hook can join the two positively matched threads and toggle the
+new group into an overlapping stack. It never activates a workspace, changes focus,
+or retries a layout edit.
+
+Example rule file (case-sensitive title substrings):
+
+```json
+{
+  "workspace": "7",
+  "app_id": "com.tinyspeck.slackmacgap",
+  "main_title_contains": "[Main]",
+  "window_title_contains": "(Thread)"
+}
+```
+
+Use absolute paths for both the binary and the rule. Seed the baseline before
+subscribing so existing windows are not treated as new:
+
+```sh
+"$helper" on-side-stack "$rule" --init
+rift-cli subscribe cli --event windows_changed --command "$helper" \
+  --args on-side-stack --args "$rule"
+```
+
+The hook writes its seen-window state beside the rule. Use `rift-ergo side-stack
+--off` to stop it and `--on` to reseed and resume. `--on` also arranges existing
+matching popups if the configured workspace is focused; use `--arrange` there
+for an explicit repair. Repair handles a simple row of loose matches with the
+main window leftmost and refuses unrelated tiles. Commands default to
+`~/.config/rift/side-stack/default.json`; pass a different rule path if needed.
+
+The live subscription ends on daemon restart unless configured again. Set
+`RIFT_ERGO_WORKSPACE_MODE=global` on workspace commands when Rift uses global
+workspaces; the side-stack hook uses the workspace owner Rift reports directly.
 
 ### Native fullscreen recovery
 
