@@ -154,6 +154,35 @@ fn dispatch(command: &str, args: &mut impl Iterator<Item = String>) -> Result<()
                 event => workflow::on_windows_changed(event),
             }
         }
+        "side-stack" => {
+            let action = args
+                .next()
+                .ok_or_else(|| usage_error("expected --on, --off, --status, or --arrange"))?;
+            if !matches!(action.as_str(), "--on" | "--off" | "--status" | "--arrange") {
+                return Err(usage_error("expected --on, --off, --status, or --arrange"));
+            }
+            let rule = args
+                .next()
+                .map(std::path::PathBuf::from)
+                .or_else(|| {
+                    env::var_os("HOME").map(|home| {
+                        std::path::PathBuf::from(home).join(".config/rift/side-stack/default.json")
+                    })
+                })
+                .ok_or_else(|| usage_error("missing rule file and HOME"))?;
+            require_no_more_arguments(args)?;
+            workflow::side_stack(&rule, &action)
+        }
+        "on-side-stack" => {
+            let rule = args
+                .next()
+                .ok_or_else(|| usage_error("missing rule file"))?;
+            let input = args
+                .next()
+                .ok_or_else(|| usage_error("missing --init or event JSON"))?;
+            require_no_more_arguments(args)?;
+            workflow::side_stack(std::path::Path::new(&rule), &input)
+        }
         "on-focus-change" => {
             let event = args.next();
             require_no_more_arguments(args)?;
@@ -188,6 +217,8 @@ fn print_usage() {
   rift-ergo move-workspace-to-display <next|prev>
   rift-ergo on-focus-change <event-json>
   rift-ergo on-windows-changed [--init | <event-json>]
+  rift-ergo side-stack <--on | --off | --status | --arrange> [rule-file]
+  rift-ergo on-side-stack <rule-file> <--init | event-json>
   rift-ergo rehome [workspace-name]\n  rift-ergo --log-path"
     );
 }

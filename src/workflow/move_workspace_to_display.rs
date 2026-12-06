@@ -27,7 +27,8 @@ const REPAIR_ATTEMPTS: usize = 3;
 const REPAIR_TIMEOUT: Duration = Duration::from_millis(1_500);
 
 pub fn move_workspace_to_display(direction: DisplayDirection) -> Result<()> {
-    if !native_enabled() {
+    let global = std::env::var("RIFT_ERGO_WORKSPACE_MODE").as_deref() == Ok("global");
+    if !global && !native_enabled() {
         return move_workspace_legacy::move_workspace_to_display(direction);
     }
 
@@ -63,10 +64,18 @@ pub fn move_workspace_to_display(direction: DisplayDirection) -> Result<()> {
     let displays = space_escape::ensure_managed_space(&rift, &target_display.uuid, displays)?;
     let displays = space_escape::ensure_managed_space(&rift, &source_display_uuid, displays)?;
 
-    let target = rift.target_context(&workspace_name, target_display.uuid, &displays)?;
     let source_context =
         rift.target_context(&workspace_name, source_display_uuid.clone(), &displays)?;
-    assert_same_ordinal(&source_context, &target, &workspace_name)?;
+    let target = if global {
+        // The destination cannot own the source workspace before the move.
+        let (_, mut target) = rift.active_target_context(target_display.uuid, &displays)?;
+        rift.set_target_layout(&mut target, &displays, &source.workspace.layout_mode)?;
+        target
+    } else {
+        let target = rift.target_context(&workspace_name, target_display.uuid, &displays)?;
+        assert_same_ordinal(&source_context, &target, &workspace_name)?;
+        target
+    };
 
     let transaction = RiftTransaction::new(&rift)?;
 
@@ -120,7 +129,7 @@ pub fn move_workspace_to_display(direction: DisplayDirection) -> Result<()> {
         // straggler was never one of the terminal windows. Finishing the job by
         // hand is cheaper than failing and leaving the workspace split across
         // two displays, which is the one outcome worse than not moving at all.
-        Err(error) if is_timeout(&error) => {
+        Err(error) if !global && is_timeout(&error) => {
             repair_stragglers(&rift, &transaction, &target, &workspace_name, &windows)?
         }
         Err(error) => return Err(error),
