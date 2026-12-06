@@ -1,4 +1,5 @@
 mod focus_follow;
+mod global_rehome;
 mod move_follow;
 mod move_window_to_display;
 mod move_workspace_legacy;
@@ -23,6 +24,7 @@ pub use move_workspace_to_display::move_workspace_to_display;
 pub use new_window::{init_seen, on_windows_changed};
 pub use prune_layout::prune_layout;
 pub use rehome::rehome;
+pub(crate) use side_stack::default_path as side_stack_default_path;
 pub use side_stack::side_stack;
 pub use switch_workspace::switch_workspace;
 pub use switch_workspace_both::switch_workspace_both;

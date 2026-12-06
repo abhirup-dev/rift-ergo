@@ -74,7 +74,7 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let mut args = env::args().skip(1);
+    let mut args = env::args().skip(1).peekable();
     let command = args.next().ok_or_else(|| usage_error("missing command"))?;
 
     // Commands that move focus hold a lease for as long as they drive Rift, so
@@ -91,7 +91,8 @@ fn run() -> Result<()> {
             | "rehome"
             | "on-windows-changed"
             | "prune-layout"
-    );
+    ) && !(command == "rehome"
+        && args.peek().is_some_and(|arg| arg == "--dry-run"));
     if holds_focus_lease {
         focus_lease::renew();
     }
@@ -164,12 +165,8 @@ fn dispatch(command: &str, args: &mut impl Iterator<Item = String>) -> Result<()
             let rule = args
                 .next()
                 .map(std::path::PathBuf::from)
-                .or_else(|| {
-                    env::var_os("HOME").map(|home| {
-                        std::path::PathBuf::from(home).join(".config/rift/side-stack/default.json")
-                    })
-                })
-                .ok_or_else(|| usage_error("missing rule file and HOME"))?;
+                .map(Ok)
+                .unwrap_or_else(workflow::side_stack_default_path)?;
             require_no_more_arguments(args)?;
             workflow::side_stack(&rule, &action)
         }
@@ -189,9 +186,11 @@ fn dispatch(command: &str, args: &mut impl Iterator<Item = String>) -> Result<()
             workflow::on_focus_change(event.as_deref())
         }
         "rehome" => {
-            let workspace = args.next();
+            let first = args.next();
+            let dry_run = first.as_deref() == Some("--dry-run");
+            let workspace = if dry_run { args.next() } else { first };
             require_no_more_arguments(args)?;
-            workflow::rehome(workspace.as_deref())
+            workflow::rehome(workspace.as_deref(), dry_run)
         }
         "-h" | "--help" | "help" => {
             print_usage();
@@ -206,21 +205,25 @@ fn dispatch(command: &str, args: &mut impl Iterator<Item = String>) -> Result<()
     }
 }
 
-fn print_usage() {
-    println!(
-        "usage:
-  rift-ergo move-follow <workspace-name>
+const USAGE: &str = "usage:
   rift-ergo switch-workspace <workspace-name>
-  rift-ergo switch-workspace-both <workspace-name>
   rift-ergo switch-workspace-focused <workspace-name>
   rift-ergo move-window-to-display <next|prev>
   rift-ergo move-workspace-to-display <next|prev>
-  rift-ergo on-focus-change <event-json>
-  rift-ergo on-windows-changed [--init | <event-json>]
+  rift-ergo rehome [--dry-run] [workspace-name]
   rift-ergo side-stack <--on | --off | --status | --arrange> [rule-file]
+  rift-ergo on-focus-change <event-json>
   rift-ergo on-side-stack <rule-file> <--init | event-json>
-  rift-ergo rehome [workspace-name]\n  rift-ergo --log-path"
-    );
+  rift-ergo prune-layout
+  rift-ergo --log-path
+
+Deprecated per-display workflows (not bound in global mode):
+  rift-ergo move-follow <workspace-name>
+  rift-ergo switch-workspace-both <workspace-name>
+  rift-ergo on-windows-changed [--init | <event-json>]";
+
+fn print_usage() {
+    println!("{USAGE}");
 }
 
 fn parse_display_direction(
@@ -242,19 +245,7 @@ fn require_no_more_arguments(args: &mut impl Iterator<Item = String>) -> Result<
 fn usage_error(message: impl Into<String>) -> DynError {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        format!(
-            "{}
-usage:
-  rift-ergo move-follow <workspace-name>
-  rift-ergo switch-workspace <workspace-name>
-  rift-ergo switch-workspace-both <workspace-name>
-  rift-ergo switch-workspace-focused <workspace-name>
-  rift-ergo move-window-to-display <next|prev>
-  rift-ergo move-workspace-to-display <next|prev>
-  rift-ergo on-focus-change <event-json>
-  rift-ergo rehome [workspace-name]",
-            message.into()
-        ),
+        format!("{}\n{USAGE}", message.into()),
     )
     .into()
 }

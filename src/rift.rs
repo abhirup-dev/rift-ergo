@@ -88,6 +88,10 @@ impl Rift {
         Ok(Self { client })
     }
 
+    pub fn config(&self) -> Result<serde_json::Value> {
+        Ok(self.client.get_config()?)
+    }
+
     pub fn displays(&self) -> Result<Vec<DisplayData>> {
         Ok(self.client.get_displays()?)
     }
@@ -415,6 +419,10 @@ impl Rift {
     }
 
     /// Workspaces on a macOS space, in configured order.
+    pub fn visible_workspaces(&self) -> Result<Vec<WorkspaceData>> {
+        Ok(self.client.get_workspaces(None)?)
+    }
+
     pub fn workspaces(&self, space: u64) -> Result<Vec<WorkspaceData>> {
         Ok(self.client.get_workspaces(Some(space))?)
     }

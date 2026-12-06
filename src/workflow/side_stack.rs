@@ -39,7 +39,45 @@ struct Event {
 
 /// An opt-in companion to native app_rules. It never routes a window to another
 /// workspace or changes focus, and only handles a newly seen window once.
-pub fn side_stack(path: &Path, input: &str) -> Result<()> {
+pub(crate) fn default_path() -> Result<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .map(|home| std::path::PathBuf::from(home).join(".config/rift/side-stack/default.json"))
+        .ok_or_else(|| "missing HOME for side-stack rule".into())
+}
+
+pub(super) fn pending_repair(
+    rift: &Rift,
+    path: &Path,
+    only_workspace: Option<&str>,
+) -> Result<Option<(String, String)>> {
+    if !path.try_exists()? || path.with_extension("disabled").try_exists()? {
+        return Ok(None);
+    }
+    let rule = load_rule(path)?;
+    if only_workspace.is_some_and(|name| rule.workspace != name) {
+        return Ok(None);
+    }
+    let displays = rift.displays()?;
+    let owners = rift.workspace_on_each_display(&rule.workspace, &displays)?;
+    let [(display, workspace)] = owners.as_slice() else {
+        return Ok(None);
+    };
+    let Some(space) = display.space else {
+        return Ok(None);
+    };
+    let mut mains = workspace
+        .windows
+        .iter()
+        .filter(|w| rule.matches(w, &rule.main_title_contains));
+    let Some(main) = mains.next().filter(|_| mains.next().is_none()) else {
+        return Ok(None);
+    };
+    let layout = rift.layout_state(space, workspace.index)?;
+    let popups = popup_ids(&rule, &workspace.windows, main.id);
+    Ok(repair_topology(&layout, main.id, &popups).map(|_| (display.uuid.clone(), rule.workspace)))
+}
+
+fn load_rule(path: &Path) -> Result<Rule> {
     let rule: Rule = serde_json::from_slice(&fs::read(path)?)?;
     if [
         &rule.workspace,
@@ -52,6 +90,11 @@ pub fn side_stack(path: &Path, input: &str) -> Result<()> {
     {
         return Err("side-stack rule fields must be nonempty".into());
     }
+    Ok(rule)
+}
+
+pub fn side_stack(path: &Path, input: &str) -> Result<()> {
+    let rule = load_rule(path)?;
     let state = path.with_extension("seen.json");
     let disabled = path.with_extension("disabled");
     if input == "--status" {
@@ -402,12 +445,22 @@ fn repair_plan(
     main: WindowId,
     popups: &BTreeSet<WindowId>,
 ) -> Option<Repair> {
+    if !layout.is_active_workspace {
+        return None;
+    }
+    repair_topology(layout, main, popups)
+}
+
+fn repair_topology(
+    layout: &LayoutStateData,
+    main: WindowId,
+    popups: &BTreeSet<WindowId>,
+) -> Option<Repair> {
     let root = &layout.container_tree;
     let [left, middle @ .., right] = root.children.as_slice() else {
         return None;
     };
-    if !layout.is_active_workspace
-        || layout.mode != "traditional"
+    if layout.mode != "traditional"
         || root.layout_kind != Some(LayoutKind::Horizontal)
         || left.window_id != Some(main)
         || middle.is_empty()
@@ -554,6 +607,18 @@ mod tests {
         ));
         layout.focused_window = Some(id(1));
         assert!(!can_rebuild(&layout, id(1), id(2), &popups));
+    }
+
+    #[test]
+    fn can_preflight_inactive_workspace_without_treating_it_as_safe_to_edit() {
+        let mut layout = fixture();
+        layout.is_active_workspace = false;
+        let popups = BTreeSet::from([id(2), id(3)]);
+        assert_eq!(
+            repair_topology(&layout, id(1), &popups),
+            Some(Repair::Move(id(2), 10))
+        );
+        assert_eq!(repair_plan(&layout, id(1), &popups), None);
     }
 
     #[test]
