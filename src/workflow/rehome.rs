@@ -19,11 +19,21 @@ struct DestinationGroup {
     windows: Vec<RoutedWindow>,
 }
 
-pub fn rehome(workspace_name: Option<&str>) -> Result<()> {
+pub fn rehome(workspace_name: Option<&str>, dry_run: bool) -> Result<()> {
     let rift = Rift::connect()?;
+    if super::global_rehome::run(&rift, workspace_name, dry_run)? {
+        return Ok(());
+    }
+    if dry_run {
+        return Err("rehome --dry-run requires Rift global workspace mode".into());
+    }
+    legacy_rehome(&rift, workspace_name)
+}
+
+fn legacy_rehome(rift: &Rift, workspace_name: Option<&str>) -> Result<()> {
     let displays = rift.displays()?;
     let policy = policy::ResolvedPolicy::load(&displays)?;
-    let source = select_source(&rift, &displays, &policy, workspace_name)?;
+    let source = select_source(rift, &displays, &policy, workspace_name)?;
     let routed = policy.route_windows(&source.windows)?;
 
     if routed.is_empty() {
@@ -32,7 +42,7 @@ pub fn rehome(workspace_name: Option<&str>) -> Result<()> {
     }
 
     let groups = group_by_destination(routed);
-    if groups_are_at_home(&rift, &groups)? {
+    if groups_are_at_home(rift, &groups)? {
         crate::notify::switched("every matched window is already home");
         return Ok(());
     }
@@ -41,12 +51,12 @@ pub fn rehome(workspace_name: Option<&str>) -> Result<()> {
         .iter()
         .map(|group| group.windows.len())
         .sum::<usize>();
-    let transaction = RiftTransaction::for_batch(&rift, source.windows.len())?;
+    let transaction = RiftTransaction::for_batch(rift, source.windows.len())?;
     for group in &groups {
-        place_group(&rift, &transaction, group)?;
+        place_group(rift, &transaction, group)?;
     }
-    restore_source(&rift, &transaction, &source)?;
-    verify_groups(&rift, &groups)?;
+    restore_source(rift, &transaction, &source)?;
+    verify_groups(rift, &groups)?;
     crate::notify::moved(format!(
         "{moved} window{} to {} home{}",
         if moved == 1 { "" } else { "s" },
